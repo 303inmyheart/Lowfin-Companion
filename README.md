@@ -12,6 +12,7 @@ An optional server plugin for **Jellyfin 12.2 or newer**, extending the [Lowfin 
 
 ## Main features
 
+- **Series autoplay:** share per-user, per-series preferences to stop at season boundaries across Lowfin devices. [Details](docs/series-playback.md).
 - **Smart Completion:** per-user rules for individual movies/episodes: Jellyfin default, custom percentage, remaining time or never auto-complete. Optional rules for long videos; global Jellyfin thresholds remain unchanged.
 - **Persistent Resume:** retain playback positions independently of watched status, with protections against stale events and manual-action races. Rules follow the same Jellyfin user across Lowfin devices; processing starts only when the corresponding rule/resume option is enabled.
 - **Incremental library cache:** a persistent journal lets Lowfin fetch changed metadata/artwork instead of rebuilding a completed cache. It retains up to 250,000 changes; retention is count-based, not a guaranteed number of days.

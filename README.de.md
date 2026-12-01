@@ -12,6 +12,7 @@ Optionales Server-Plugin für **Jellyfin 12.2 oder neuer**, das den [Lowfin-Clie
 
 ## Wichtigste Funktionen
 
+- **Serien-Autoplay:** Auswahl zum Stoppen am Staffelende pro Benutzer und Serie zwischen Lowfin-Geräten teilen. [Details (Englisch)](docs/series-playback.md).
 - **Smart Completion:** Regeln pro Benutzer und Film/Folge: Jellyfin-Standard, eigener Prozentwert, verbleibende Zeit oder niemals automatisch abschließen. Optionale Regeln für lange Videos; globale Jellyfin-Schwellen bleiben unverändert.
 - **Persistent Resume:** Fortsetzposition unabhängig vom Gesehen-Status, mit Schutz vor veralteten Meldungen und Konflikten mit manuellen Aktionen. Regeln gelten für denselben Jellyfin-Benutzer auf seinen Lowfin-Geräten; die Verarbeitung beginnt erst bei aktivierter entsprechender Regel/Fortsetzoption.
 - **Inkrementeller Bibliothekscache:** Lowfin lädt geänderte Metadaten/Bilder, statt einen fertigen Cache neu aufzubauen. Das persistente Journal hält bis zu 250.000 Änderungen vor; das ist eine Anzahlgrenze und keine garantierte Tagesanzahl.

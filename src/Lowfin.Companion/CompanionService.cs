@@ -15,6 +15,12 @@ public sealed class CompanionService(CompanionStore store,IUserDataManager data,
     internal CompanionStore Store => store;
     internal IUserDataManager Data => data;
     public static bool SupportedItem(BaseItem item) => item is Movie or Episode;
+    public Task<SeriesPlaybackState> GetSeries(User user,Series series) => store.Locked(user.Id,series.Id,record=>Task.FromResult(new SeriesPlaybackState(record.Revision,record.StopAtSeasonEnd)));
+    public Task<SeriesPlaybackState> UpdateSeries(User user,Series series,SeriesPlaybackRequest request) => store.Locked(user.Id,series.Id,record=> {
+        if(record.Revision!=request.ExpectedRevision) throw new ConflictException("Series settings changed. Reload first.");
+        record.StopAtSeasonEnd=request.StopAtSeasonEnd; record.Revision++; record.UpdatedAt=DateTimeOffset.UtcNow;store.Save(record);
+        return Task.FromResult(new SeriesPlaybackState(record.Revision,record.StopAtSeasonEnd));
+    });
     private CompletionRule Effective(MediaRecord record,long runtime,out bool inherited) {
         var global=store.Read(record.UserId,Guid.Empty).LongVideo;
         inherited=record.Rule is null && global?.Enabled==true && runtime>0 && runtime >= (long)global.MinimumSeconds*TimeSpan.TicksPerSecond;

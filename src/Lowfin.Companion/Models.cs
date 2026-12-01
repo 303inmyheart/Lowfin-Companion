@@ -42,6 +42,7 @@ public sealed class MediaRecord {
     public Guid ItemId { get; set; }
     public long Revision { get; set; }
     public CompletionRule? Rule { get; set; }
+    public bool StopAtSeasonEnd { get; set; }
     public LongVideoRule? LongVideo { get; set; }
     public long ResumeTicks { get; set; }
     public long RuntimeTicks { get; set; }
@@ -77,3 +78,6 @@ public sealed class ActionOrder {
     public bool Newer(MediaRecord record,long order) => record.ManualBoot!=Boot || order>record.ManualOrdinal;
     public void Apply(MediaRecord record,long order) { record.ManualBoot=Boot; record.ManualOrdinal=order; }
 }
+
+public sealed record SeriesPlaybackState(long Revision,bool StopAtSeasonEnd);
+public sealed record SeriesPlaybackRequest(long ExpectedRevision,bool StopAtSeasonEnd);

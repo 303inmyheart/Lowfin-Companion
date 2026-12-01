@@ -10,12 +10,22 @@ public sealed class CacheJournalTests : IDisposable {
         journal.Append([new(0,a,false,[]),new(0,a,false,[]),new(0,b,false,[]),new(0,a,false,[]),new(0,c,false,[])]);
         var first=journal.CoalescedSnapshot(0,2);Assert.Equal(new[]{b,a},first.Changes.Select(x=>x.ItemId));Assert.Equal(4,first.Changes[^1].Sequence);
         Assert.Equal(c,Assert.Single(journal.CoalescedSnapshot(4,2).Changes).ItemId);Assert.Equal(5,journal.Snapshot().Changes.Count);
-        journal.Append([new(0,Guid.Empty,false,[],true)]);Assert.True(Assert.Single(journal.CoalescedSnapshot(0,8).Changes).Reset);
+        journal.Append([new(0,Guid.Empty,false,[],true)]);var updates=journal.CoalescedSnapshot(0,8);Assert.Equal(3,updates.Changes.Count);Assert.True(Assert.Single(journal.CoalescedSnapshot(updates.Changes[^1].Sequence,8).Changes).Reset);
     }
     [Fact] public void DuplicateHistoryWindowIsBoundedAndMakesCursorProgress() {
         var journal=new CacheJournal(directory);Guid id=Guid.NewGuid();journal.Append(Enumerable.Range(0,10000).Select(_=>new CacheChange(0,id,false,[])));
         long cursor=0;int requests=0;while(cursor<10000) {var page=journal.CoalescedSnapshot(cursor,8);Assert.Single(page.Changes);Assert.True(page.Changes[^1].Sequence>cursor);cursor=page.Changes[^1].Sequence;requests++;}Assert.Equal(3,requests);
         Assert.Equal(10000,new CacheJournal(directory).Snapshot().Head);
+    }
+    [Fact] public void ReconciliationBoundaryNeverDropsUpdatesBeforeOrAfterIt() {
+        var journal=new CacheJournal(directory);Guid before=Guid.NewGuid(),after=Guid.NewGuid();journal.Append([new(0,before,false,[]),new(0,Guid.Empty,false,[],true),new(0,after,false,[])]);
+        var first=journal.CoalescedSnapshot(0,8);Assert.Single(first.Changes);Assert.Equal(before,first.Changes[0].ItemId);
+        var boundary=journal.CoalescedSnapshot(first.Changes[^1].Sequence,8);Assert.Single(boundary.Changes);Assert.True(boundary.Changes[0].Reset);Assert.Equal(2,boundary.Changes[0].Sequence);
+        var remaining=journal.CoalescedSnapshot(boundary.Changes[0].Sequence,8);Assert.Single(remaining.Changes);Assert.Equal(after,remaining.Changes[0].ItemId);Assert.Equal(3,remaining.Changes[0].Sequence);
+    }
+    [Fact] public void ConsecutiveReconciliationMarkersCollapseWithoutSkippingLaterUpdates() {
+        var journal=new CacheJournal(directory);Guid changed=Guid.NewGuid();journal.Append([new(0,Guid.Empty,false,[],true),new(0,Guid.Empty,false,[],true),new(0,changed,false,[])]);
+        var reset=Assert.Single(journal.CoalescedSnapshot(0,8).Changes);Assert.True(reset.Reset);Assert.Equal(2,reset.Sequence);Assert.Equal(changed,Assert.Single(journal.CoalescedSnapshot(reset.Sequence,8).Changes).ItemId);
     }
     [Fact] public void DurableOrderedEntriesSurviveRestart() {
         var journal=new CacheJournal(directory); var id=Guid.NewGuid(); journal.Append([new(0,id,false,[]),new(0,id,false,[])]);

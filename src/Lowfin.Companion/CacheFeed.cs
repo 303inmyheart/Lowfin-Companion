@@ -28,7 +28,7 @@ public sealed class CacheFeed(CacheJournal journal,ILibraryManager library,ILogg
         if(!Supported(args.Item)) return;
         // Moves and removals need an authoritative reconciliation: event args do not expose the previous visibility.
         // Ordinary metadata edits are the common cheap incremental path.
-        if(removed) { delivered.TryRemove(args.Item.Id,out _);Interlocked.Exchange(ref reset,1); return; }
+        if(removed) { pending.TryRemove(args.Item.Id,out _);delivered.TryRemove(args.Item.Id,out _);Interlocked.Exchange(ref reset,1); return; }
         long revision=args.Item.DateLastSaved.Ticks;
         bool forced=args.UpdateReason>=ItemUpdateType.ImageUpdate;
         if(!forced&&revision>0&&delivered.TryGetValue(args.Item.Id,out long sent)&&sent==revision) return;

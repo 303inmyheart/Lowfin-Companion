@@ -55,7 +55,12 @@ public sealed class CacheJournal {
             var latest=new Dictionary<Guid,CacheChange>();
             for(int i=offset;i<Math.Min(state.Changes.Count,offset+4096);i++) {
                 var entry=state.Changes[i];
-                if(entry.Reset) return state with {FirstSequence=first,Changes=[entry]};
+                if(entry.Reset) {
+                    if(latest.Count>0)break;
+                    // Adjacent reset markers contain no DTO updates; one reconciliation covers them.
+                    int next=i+1;while(next<state.Changes.Count&&state.Changes[next].Reset)entry=state.Changes[next++];
+                    return state with {FirstSequence=first,Changes=[entry]};
+                }
                 if(!latest.ContainsKey(entry.ItemId)&&latest.Count==limit) break;
                 latest[entry.ItemId]=entry;
             }

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1
+
+- Synchronize season-end autoplay preferences per user and series across Lowfin devices.
+- Preserve queued metadata updates before and after cache-reconciliation notifications.
+
 ## 0.8.0
 
 - Fix the stored-loudness status wire format: explicitly serialize lowercase field names instead of depending on Jellyfin's JSON naming policy. Accept both current and legacy PascalCase fields in the dashboard so a completed inventory no longer appears to count forever.

@@ -44,8 +44,20 @@ public sealed class CompanionController(CompanionService service,IUserManager us
     [HttpGet("capabilities")]
     public IActionResult Capabilities() {
         User authenticated; try { authenticated=AuthenticatedUser(); } catch(UnauthorizedAccessException) { return Unauthorized(); }
-        return new JsonResult(new { available=compatibility.Supported,apiVersion=1,pluginVersion=typeof(Plugin).Assembly.GetName().Version?.ToString(3),imageBadges=MediaBadges.Settings(Plugin.Instance?.Configuration),jellyfinVersion=compatibility.Version.ToString(),features=compatibility.Supported?new[]{"smartCompletion","persistentResume","longVideoRule","scopedResume","resumeVisibility","explicitOptIn","incrementalCache"}.Concat(providers.Allowed(authenticated)?new[]{"serverProviders"}:Array.Empty<string>()).Concat(Plugin.Instance?.Configuration.AudioLoudnessEnabled==true&&loudness!=null?new[]{"audioLoudness"}:Array.Empty<string>()).ToArray():Array.Empty<string>() },Json);
+        return new JsonResult(new { available=compatibility.Supported,apiVersion=1,pluginVersion=typeof(Plugin).Assembly.GetName().Version?.ToString(3),imageBadges=MediaBadges.Settings(Plugin.Instance?.Configuration),jellyfinVersion=compatibility.Version.ToString(),features=compatibility.Supported?new[]{"smartCompletion","persistentResume","longVideoRule","scopedResume","resumeVisibility","explicitOptIn","incrementalCache","seriesPlayback"}.Concat(providers.Allowed(authenticated)?new[]{"serverProviders"}:Array.Empty<string>()).Concat(Plugin.Instance?.Configuration.AudioLoudnessEnabled==true&&loudness!=null?new[]{"audioLoudness"}:Array.Empty<string>()).ToArray():Array.Empty<string>() },Json);
     }
+    private Series SeriesItem(User user,Guid id) {
+        var series=library.GetItemById(id) as Series;
+        if(series is null||!series.IsVisibleStandalone(user)) throw new KeyNotFoundException();
+        return series;
+    }
+    [HttpGet("series/{seriesId:guid}/playback")]
+    public Task<IActionResult> SeriesPlayback(Guid seriesId)=>Run(async user=> {
+        Response.Headers["Cache-Control"]="no-store";
+        return (object)await service.GetSeries(user,SeriesItem(user,seriesId)).ConfigureAwait(false);
+    });
+    [HttpPut("series/{seriesId:guid}/playback")]
+    public Task<IActionResult> UpdateSeriesPlayback(Guid seriesId,[FromBody]SeriesPlaybackRequest request)=>Run(async user=>(object)await service.UpdateSeries(user,SeriesItem(user,seriesId),request).ConfigureAwait(false));
     [HttpGet("items/{itemId:guid}/audio-loudness")]
     public Task<IActionResult> AudioLoudness(Guid itemId,[FromQuery]string sourceId="")=>Run(user=> {
         Item(user,itemId);if(sourceId.Length==0||sourceId.Length>256) throw new ArgumentException("Invalid media source ID.");
@@ -105,19 +117,23 @@ public sealed class CompanionController(CompanionService service,IUserManager us
         if(previous.Scope!=scope||CacheJournal.Expired(snapshot,previous.Epoch,previous.After))
             return new { reset=true,cursor=CacheFeed.Cursor(snapshot,snapshot.Head,scope),changes=Array.Empty<object>(),more=false };
         var page=snapshot.Changes.Where(x=>x.Sequence>previous.After).Take(limit).ToArray();
-        if(page.Any(x=>x.Reset)) return new { reset=true,cursor=CacheFeed.Cursor(snapshot,snapshot.Head,scope),changes=Array.Empty<object>(),more=false };
+        if(page.Any(x=>x.Reset)) {long boundary=page.First(x=>x.Reset).Sequence;return new { reset=true,cursor=CacheFeed.Cursor(snapshot,boundary,scope),changes=Array.Empty<object>(),more=boundary<snapshot.Head };}
         var options=new DtoOptions(false) { Fields=[ItemFields.Overview,ItemFields.Genres,ItemFields.ProviderIds,ItemFields.ParentId,ItemFields.DateCreated,ItemFields.MediaSources,ItemFields.MediaStreams,ItemFields.PrimaryImageAspectRatio,ItemFields.SortName,ItemFields.RecursiveItemCount,ItemFields.Chapters] };
         var roots=library.GetUserRootFolder().GetChildren(user,true).OfType<Folder>().Select(x=>x.Id).ToHashSet();
-        var changes=new List<object>();
+        var changes=new List<object>();long acknowledged=previous.After;
         foreach(var entry in page.GroupBy(x=>x.ItemId).Select(group=>group.Last())) {
             var item=library.GetItemById(entry.ItemId);
             // Deletion/move/access changes cannot safely be inferred from a missing DTO: reconcile rather than leak hidden metadata.
-            if(item==null||!item.IsVisibleStandalone(user)) return new { reset=true,cursor=CacheFeed.Cursor(snapshot,snapshot.Head,scope),changes=Array.Empty<object>(),more=false };
+            if(item==null||!item.IsVisibleStandalone(user)) {
+                if(changes.Count>0)return new {reset=false,cursor=CacheFeed.Cursor(snapshot,acknowledged,scope),changes=changes.ToArray(),more=true};
+                return new {reset=true,cursor=CacheFeed.Cursor(snapshot,entry.Sequence,scope),changes=Array.Empty<object>(),more=entry.Sequence<snapshot.Head};
+            }
+            acknowledged=entry.Sequence;
             if(!CacheFeed.Supported(item)) continue;
             var members=item.GetAncestorIds().Where(roots.Contains).Distinct().Select(x=>x.ToString("N")).ToArray();
             changes.Add(new { item=JsonSerializer.SerializeToElement(dto.GetBaseItemDto(item,options,user),JsonDefaults.PascalCaseOptions),libraries=members });
         }
-        long after=page.Length==0?previous.After:page[^1].Sequence;
+        long after=acknowledged;
         return new { reset=false,cursor=CacheFeed.Cursor(snapshot,after,scope),changes=changes.ToArray(),more=after<snapshot.Head };
     });
     [HttpGet("resume")]
