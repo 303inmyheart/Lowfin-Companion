@@ -58,7 +58,7 @@ public sealed class DiscordService(ISessionManager playback,ILibraryManager libr
         string status=options.OnlineStatus is "online" or "idle" or "invisible" or "dnd"?options.OnlineStatus:"online";
         string presenceOptions=status+"|"+options.AllowMobileNotifications;
         bool presenceOptionsChanged=session.PresenceOptions!=presenceOptions;
-        string artworkOptions=string.Join('|',options.UploadArtwork,options.ArtworkUploadUrl,options.FallbackImageUrl);
+        string artworkOptions=string.Join('|',options.UploadArtwork,options.ArtworkUploadProvider,options.ArtworkUploadHours,options.FallbackImageUrl);
         bool artworkOptionsChanged=session.ArtworkOptions!=artworkOptions;
         bool artworkDue=session.Item!=update.Item.Id||artworkOptionsChanged||((options.UploadArtwork||!string.IsNullOrWhiteSpace(options.FallbackImageUrl))&&now>=session.NextArtwork);
         bool changed=presenceOptionsChanged||session.Item!=update.Item.Id||session.Paused!=update.Paused||Math.Abs(start-session.Start)>3000;
@@ -71,8 +71,8 @@ public sealed class DiscordService(ISessionManager playback,ILibraryManager libr
         if(!presenceOptionsChanged&&session.Item==update.Item.Id&&session.Paused==update.Paused&&now-session.LastSent<TimeSpan.FromSeconds(Math.Clamp(options.MinUpdateIntervalSeconds,5,300)))return;
         var previousImage=session.Image;
         if(artworkDue) {
-            session.Image=await artwork.Resolve(update.Item,options,session.Token,cancellation).ConfigureAwait(false);
-            session.NextArtwork=now.AddMinutes(session.Image is null?2:15);session.ArtworkOptions=artworkOptions;
+            var resolution=await artwork.ResolveWithStatus(update.Item,options,session.Token,cancellation).ConfigureAwait(false);session.Image=resolution.Asset;
+            session.NextArtwork=now.AddMinutes(session.Image is null||resolution.Retry?2:15);session.ArtworkOptions=artworkOptions;
         }
         if(!changed&&Equals(session.Programme,session.SentProgramme)&&session.Image==previousImage)return;
         var pausedImage=update.Paused?await artwork.ResolvePublic(options.PauseImageUrl,options.ApplicationId,session.Token,cancellation).ConfigureAwait(false):null;

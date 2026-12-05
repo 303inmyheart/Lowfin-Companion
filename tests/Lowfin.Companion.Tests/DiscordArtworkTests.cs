@@ -20,12 +20,20 @@ public sealed class DiscordArtworkTests : IDisposable {
             if(request.RequestUri!.Host=="covers.example.invalid") {
                 SourceReads++;Assert.False(request.Headers.Contains("Authorization"));return new(HttpStatusCode.OK){Content=new ByteArrayContent(Source!)};
             }
-            if(request.RequestUri!.Host=="uguu.se") {
+            if(request.RequestUri!.Host is "uguu.se" or "catbox.moe" or "litterbox.catbox.moe" or "basepic.com" or "img402.dev") {
                 Uploads++;Assert.False(request.Headers.Contains("Authorization"));
-                var content=Assert.IsType<MultipartFormDataContent>(request.Content);var file=Assert.Single(content);Assert.Equal("image/png",file.Headers.ContentType!.MediaType);Uploaded=await file.ReadAsByteArrayAsync(cancellation);
-                return new(HttpStatusCode.OK){Content=new StringContent("{\"success\":true,\"files\":[{\"url\":\"https://public.example.invalid/cover.png\"}]}")};
+                var content=Assert.IsType<MultipartFormDataContent>(request.Content);var file=Assert.Single(content,x=>x.Headers.ContentDisposition!.FileName is not null);Assert.Equal("image/png",file.Headers.ContentType!.MediaType);Uploaded=await file.ReadAsByteArrayAsync(cancellation);
+                string body=request.RequestUri.Host switch {
+                    "uguu.se"=>"{\"success\":true,\"files\":[{\"url\":\"https://n.uguu.se/cover.png\"}]}",
+                    "basepic.com"=>"{\"image_url\":\"https://basepic.com/example/cover.png\"}",
+                    "img402.dev"=>"{\"url\":\"https://i.img402.dev/cover.png\"}",
+                    "catbox.moe"=>"https://files.catbox.moe/cover.png",
+                    _=>"https://litter.catbox.moe/cover.png"
+                };
+                return new(HttpStatusCode.OK){Content=new StringContent(body)};
             }
             Assert.Equal("discord.com",request.RequestUri.Host);Assert.Equal("fake-discord-token",Assert.Single(request.Headers.GetValues("Authorization")));Registrations++;
+            var registration=JsonNode.Parse(await request.Content!.ReadAsStringAsync(cancellation))!;var registeredUrl=registration["urls"]![0]!.GetValue<string>();var url=new Uri(registeredUrl);Assert.Equal(url.Host is "basepic.com" or "i.img402.dev"?"":"?lowfin_artwork_rev=2",url.Query);
             return new(HttpStatusCode.OK){Content=new StringContent("[{\"external_asset_path\":\"external/original-cover\"}]")};
         }
     }
@@ -45,9 +53,25 @@ public sealed class DiscordArtworkTests : IDisposable {
         var options=new DiscordOptions {ApplicationId="123",UploadArtwork=true};
         Assert.Equal("mp:external/original-cover",await artwork.Resolve(first,options,"fake-discord-token",default));
         Assert.Equal("mp:external/original-cover",await artwork.Resolve(next,options,"fake-discord-token",default));Assert.Equal(1,handler.Uploads);Assert.Equal(1,handler.Registrations);Assert.Equal(remoteSource?1:0,handler.SourceReads);
+        var diagnostics=artwork.Diagnostics();Assert.Single(diagnostics);Assert.Equal("https://n.uguu.se/cover.png?lowfin_artwork_rev=2",diagnostics[0].SourceUrl);Assert.Equal("mp:external/original-cover",diagnostics[0].AssetPath);Assert.DoesNotContain("fake-discord-token",System.Text.Json.JsonSerializer.Serialize(diagnostics));
         using var decoded=SKBitmap.Decode(handler.Uploaded!);Assert.Equal(512,decoded.Width);Assert.Equal(512,decoded.Height);
         var stored=JsonNode.Parse(File.ReadAllText(cache.FilePath))!.AsObject();string source=(seasonHasCover?season.Id:series.Id).ToString("N");Assert.Contains(stored.Select(x=>x.Key),key=>key.StartsWith(source+"|"));
         var reopened=new DiscordArtwork(library.Object,clients.Object,new ArtworkUploadCache(paths.Object,NullLogger<ArtworkUploadCache>.Instance));
         Assert.Equal("mp:external/original-cover",await reopened.Resolve(first,options,"fake-discord-token",default));Assert.Equal(1,handler.Uploads);Assert.Equal(2,handler.Registrations);
+        options.ArtworkUploadProvider=RpcArtworkHost.Catbox;
+        Assert.NotNull(await reopened.Resolve(next,options,"fake-discord-token",default));Assert.Equal(2,handler.Uploads);
+        Assert.NotNull(await reopened.Resolve(first,options,"fake-discord-token",default));Assert.Equal(2,handler.Uploads);
+        options.ArtworkUploadProvider=RpcArtworkHost.Uguu;
+        Assert.NotNull(await reopened.Resolve(next,options,"fake-discord-token",default));Assert.Equal(2,handler.Uploads);
+        options.ArtworkUploadProvider=RpcArtworkHost.Litterbox;options.ArtworkUploadHours=1;
+        Assert.NotNull(await reopened.Resolve(next,options,"fake-discord-token",default));Assert.Equal(3,handler.Uploads);
+        options.ArtworkUploadHours=24;
+        Assert.NotNull(await reopened.Resolve(first,options,"fake-discord-token",default));Assert.Equal(4,handler.Uploads);
+        foreach(var provider in new[]{RpcArtworkHost.BasePic,RpcArtworkHost.Img402}) {
+            int before=handler.Uploads;options.ArtworkUploadProvider=provider;
+            Assert.NotNull(await reopened.Resolve(first,options,"fake-discord-token",default));Assert.Equal(before+1,handler.Uploads);
+            Assert.NotNull(await reopened.Resolve(next,options,"fake-discord-token",default));Assert.Equal(before+1,handler.Uploads);
+            options.ArtworkUploadHours=1;Assert.NotNull(await reopened.Resolve(next,options,"fake-discord-token",default));Assert.Equal(before+1,handler.Uploads);
+        }
     }
 }

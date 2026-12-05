@@ -29,6 +29,7 @@ public sealed class DiscordOptions {
     public int IdleTimeoutSeconds {get;set;}=120;
     public bool ShowLinkButton {get;set;}
     public bool UploadArtwork {get;set;}
-    public string ArtworkUploadUrl {get;set;}="https://uguu.se/upload";
+    public RpcArtworkHost ArtworkUploadProvider {get;set;}=RpcArtworkHost.Uguu;
+    public int ArtworkUploadHours {get;set;}=24;
     public DiscordUser? User(Guid id)=>Users.FirstOrDefault(x=>x.Enabled&&Guid.TryParse(x.JellyfinUserId,out var parsed)&&parsed==id&&!string.IsNullOrWhiteSpace(x.DiscordToken));
 }

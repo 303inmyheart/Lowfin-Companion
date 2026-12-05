@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.8.2
+
+**Known provider issues at release:** Uguu and Catbox currently have problems with artwork uploads or delivery to Discord; placeholder or black images may still occur. **Litterbox is currently not working** and is disabled for new selections. This release does not claim to fully resolve Discord artwork display issues.
+
+- Add keyless Catbox, BasePic and free img402 cover-upload options alongside Uguu. Keep Litterbox integration and existing settings while temporarily disabling new Litterbox selections.
+- Reuse uploaded season/series covers across episodes and server restarts, with provider-specific cache entries and expiry times. Request seven-day BasePic retention and use only the free img402 endpoint.
+- Replace the custom upload-domain field with a fixed provider selector and clear retention hints. Preserve saved Discord mappings and unrelated configuration.
+- Bound upload sizes, response sizes and timeouts; keep Jellyfin’s configured networking and separate provider cooldowns. Retry temporary DNS and connection failures sooner without silently switching upload providers.
+- Add bounded Discord image-proxy checks, an original-public-link delivery alternative for unavailable proxies, and administrator-only artwork diagnostics. These recovery measures do not guarantee that Discord will render every image.
+
 ## 0.8.1
 
 - Synchronize season-end autoplay preferences per user and series across Lowfin devices.

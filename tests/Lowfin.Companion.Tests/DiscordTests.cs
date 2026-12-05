@@ -133,6 +133,33 @@ public sealed class DiscordTests {
             return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) {Content=new StringContent("[{\"external_asset_path\":\"external/test\"}]")});
         }
     }
+    private sealed class BrokenProxyHandler : HttpMessageHandler {
+        public int Registrations,Probes;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken cancellation) {
+            if(request.RequestUri!.Host=="discord.com") {
+                Registrations++;return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK){Content=new StringContent("[{\"external_asset_path\":\"external/test/https/files.catbox.moe/cover.png\"}]")});
+            }
+            Assert.Equal("media.discordapp.net",request.RequestUri.Host);Assert.False(request.Headers.Contains("Authorization"));Probes++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.BadGateway));
+        }
+    }
+    [Fact] public async Task BrokenRegisteredProxyPublishesOriginalUrlAndPreservesOrdinaryPlaybackUpdates() {
+        var user=new User("artwork-delivery-test","auth","reset"){Id=Guid.NewGuid()};var clock=new Clock();
+        var options=new DiscordOptions {Enabled=true,ApplicationId="123",FallbackImageUrl="https://files.catbox.moe/cover.png",Users=[new(){JellyfinUserId=user.Id.ToString(),DiscordToken="fake"}]};
+        var playback=new Mock<ISessionManager>();var library=new Mock<ILibraryManager>();var users=new Mock<IUserManager>();var factory=new Factory();var handler=new BrokenProxyHandler();
+        var clients=new Mock<IHttpClientFactory>();clients.Setup(x=>x.CreateClient(It.IsAny<string>())).Returns(()=>new HttpClient(handler,false));
+        using var service=new DiscordService(playback.Object,library.Object,users.Object,factory,new DiscordArtwork(library.Object,clients.Object),NullLogger<DiscordService>.Instance,()=>options,clock);
+        await service.StartAsync(default);var movie=new Movie {Id=Guid.NewGuid(),Name="Example film",RunTimeTicks=TimeSpan.FromHours(2).Ticks};
+        try {
+            playback.Raise(x=>x.PlaybackStart+=null,new PlaybackProgressEventArgs {Users=[user],Item=movie});
+            await Wait(()=>factory.Connections.Count==1&&factory.Connections.First().Updates.Count==1);var gateway=factory.Connections.First();
+            var activity=gateway.Updates.First()["activities"]![0]!;Assert.Equal(options.FallbackImageUrl,activity["assets"]!["large_image"]!.GetValue<string>());Assert.NotNull(activity["timestamps"]);
+            Assert.Equal(1,handler.Registrations);Assert.Equal(3,handler.Probes);
+            clock.Now=Now.AddSeconds(30);playback.Raise(x=>x.PlaybackProgress+=null,new PlaybackProgressEventArgs {Users=[user],Item=movie,PlaybackPositionTicks=TimeSpan.FromSeconds(30).Ticks});
+            await Task.Delay(50);Assert.Single(gateway.Updates);Assert.Equal(1,handler.Registrations);
+            playback.Raise(x=>x.PlaybackStopped+=null,new PlaybackStopEventArgs {Users=[user],Item=movie});await Wait(()=>gateway.Closed);
+        }finally {await service.StopAsync(default);}
+    }
     [Fact] public async Task ArtworkIsOptInAndPublicFallbackRegistrationIsCached() {
         var handler=new ArtworkHandler();var clients=new Mock<IHttpClientFactory>();clients.Setup(x=>x.CreateClient(It.IsAny<string>())).Returns(()=>new HttpClient(handler,false));
         var resolver=new DiscordArtwork(new Mock<ILibraryManager>().Object,clients.Object);var movie=new Movie {Id=Guid.NewGuid(),Name="Film"};var options=new DiscordOptions {ApplicationId="123"};
@@ -140,6 +167,7 @@ public sealed class DiscordTests {
         options.FallbackImageUrl="https://images.example.invalid/cover.jpg";
         Assert.Equal("mp:external/test",await resolver.Resolve(movie,options,"fake-test-token",default));
         Assert.Equal("mp:external/test",await resolver.Resolve(movie,options,"fake-test-token",default));
+        Assert.Empty(resolver.Diagnostics());
         Assert.Equal(1,handler.Calls);Assert.Equal("discord.com",handler.Target);Assert.Equal("fake-test-token",handler.Authorization);Assert.False(options.UploadArtwork);
         Assert.Equal("mp:external/test",await resolver.ResolvePublic("https://images.example.invalid/pause.png","123","fake-test-token",default));
         Assert.Equal("mp:external/test",await resolver.ResolvePublic("https://images.example.invalid/pause.png","123","fake-test-token",default));Assert.Equal(2,handler.Calls);

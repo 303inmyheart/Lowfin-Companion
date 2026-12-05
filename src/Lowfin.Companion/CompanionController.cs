@@ -16,7 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Lowfin.Companion;
 
 [ApiController,Authorize,Route("Lowfin/Companion/v1")]
-public sealed class CompanionController(CompanionService service,IUserManager users,ILibraryManager library,ISessionManager sessions,HostCompatibility compatibility,CacheFeed cache,IDtoService dto,ProviderGateway providers,BadgeIndex badgeIndex,AudioLoudnessIndex? loudness=null) : ControllerBase {
+public sealed class CompanionController(CompanionService service,IUserManager users,ILibraryManager library,ISessionManager sessions,HostCompatibility compatibility,CacheFeed cache,IDtoService dto,ProviderGateway providers,BadgeIndex badgeIndex,AudioLoudnessIndex? loudness=null,Discord.DiscordArtwork? discordArtwork=null) : ControllerBase {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private User AuthenticatedUser() {
         // Claim names verified against Jellyfin 12.2's InternalClaimTypes. API keys with no user context cannot select arbitrary users.
@@ -67,6 +67,22 @@ public sealed class CompanionController(CompanionService service,IUserManager us
         var entries=enabled?loudness!.Get(itemId,sourceId):[];
         return Task.FromResult<object>(new { enabled,sourceId,measurements=entries.Select(entry=>new { streamIndex=entry.Measurement.StreamIndex,profile=entry.Measurement.Profile,integratedLufs=entry.Measurement.IntegratedLufs,rangeLu=entry.Measurement.RangeLu,truePeakDb=entry.Measurement.TruePeakDb,measuredAt=entry.Measurement.MeasuredAt }).ToArray() });
     });
+    public sealed record DiscordArtworkProbe(Guid UserId,string SourceUrl);
+    [HttpPost("discord/artwork/probe"),Authorize(Policy="RequiresElevation")]
+    public async Task<IActionResult> ProbeDiscordArtwork([FromBody]DiscordArtworkProbe request) {
+        Response.Headers["Cache-Control"]="no-store";
+        if(discordArtwork is null||Plugin.Instance is null)return StatusCode(503);
+        try{return new JsonResult(new { assets=await discordArtwork.ProbeVariants(request.SourceUrl,request.UserId,Plugin.Instance.Configuration.DiscordRpc,HttpContext.RequestAborted).ConfigureAwait(false) },Json);}
+        catch(ArgumentException){return BadRequest(new {error="Expected a public built-in-host image URL without query parameters."});}
+        catch(UnauthorizedAccessException){return StatusCode(403);}
+        catch(InvalidOperationException){return BadRequest(new {error="Discord RPC is disabled or its token protection is unavailable."});}
+        catch(System.Security.Cryptography.CryptographicException){return StatusCode(503,new {error="Discord token is unavailable."});}
+    }
+    [HttpGet("discord/artwork/diagnostics"),Authorize(Policy="RequiresElevation")]
+    public IActionResult DiscordArtworkDiagnostics() {
+        Response.Headers["Cache-Control"]="no-store";
+        return new JsonResult(new { cacheRevision=Discord.ArtworkUploads.DiscordCacheRevision,build=typeof(Plugin).Assembly.ManifestModule.ModuleVersionId,assets=discordArtwork?.Diagnostics()??[] },Json);
+    }
     [HttpGet("audio-loudness/status"),Authorize(Policy="RequiresElevation")]
     public IActionResult AudioLoudnessStatus()=>Ok(loudness?.Status());
     [HttpGet("badges")]

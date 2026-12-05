@@ -6,8 +6,16 @@
     "category": "General",
     "overview": "Completion, resume, incremental cache, cover tags and Discord presence",
     "description": "Per-user completion rules and independent resume positions for Lowfin. Requires Jellyfin 12.2 or newer.",
-    "imageUrl": "https://github.com/303inmyheart/Lowfin-Companion/releases/download/v0.8.1/lowfin-companion.png",
+    "imageUrl": "https://github.com/303inmyheart/Lowfin-Companion/releases/download/v0.8.2/lowfin-companion.png",
     "versions": [
+      {
+        "version": "0.8.2.0",
+        "changelog": "**Known provider issues at release:** Uguu and Catbox currently have problems with artwork uploads or delivery to Discord; placeholder or black images may still occur. **Litterbox is currently not working** and is disabled for new selections. This release does not claim to fully resolve Discord artwork display issues.\n\n- Add keyless Catbox, BasePic and free img402 cover-upload options alongside Uguu. Keep Litterbox integration and existing settings while temporarily disabling new Litterbox selections.\n- Reuse uploaded season/series covers across episodes and server restarts, with provider-specific cache entries and expiry times. Request seven-day BasePic retention and use only the free img402 endpoint.\n- Replace the custom upload-domain field with a fixed provider selector and clear retention hints. Preserve saved Discord mappings and unrelated configuration.\n- Bound upload sizes, response sizes and timeouts; keep Jellyfin’s configured networking and separate provider cooldowns. Retry temporary DNS and connection failures sooner without silently switching upload providers.\n- Add bounded Discord image-proxy checks, an original-public-link delivery alternative for unavailable proxies, and administrator-only artwork diagnostics. These recovery measures do not guarantee that Discord will render every image.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/303inmyheart/Lowfin-Companion/releases/download/v0.8.2/Lowfin-Companion-0.8.2.zip",
+        "checksum": "ed3af141fb00ef79e7a955262ee4e7ac",
+        "timestamp": "2026-12-05T02:04:58.223224+00:00"
+      },
       {
         "version": "0.8.1.0",
         "changelog": "- Synchronize season-end autoplay preferences per user and series across Lowfin devices.\n- Preserve queued metadata updates before and after cache-reconciliation notifications.",

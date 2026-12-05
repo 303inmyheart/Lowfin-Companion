@@ -29,15 +29,17 @@ public sealed class DiscordAssetService
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<DiscordAssetService> _logger;
+    private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, CacheEntry> _cache = new(StringComparer.Ordinal);
 
     // Set when the upload host pushes back, so a refusal is not answered with more requests.
-    private DateTime _uploadBlockedUntil = DateTime.MinValue;
+    private readonly ConcurrentDictionary<RpcArtworkHost,DateTime> _uploadBlockedUntil=new();
 
-    public DiscordAssetService(IHttpClientFactory httpClientFactory, ILogger<DiscordAssetService> logger)
+    public DiscordAssetService(IHttpClientFactory httpClientFactory, ILogger<DiscordAssetService> logger,TimeProvider? clock=null)
     {
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _clock = clock??TimeProvider.System;
     }
 
     /// <summary>
@@ -61,9 +63,9 @@ public sealed class DiscordAssetService
         }
 
         var key = applicationId + "|" + imageUrl;
-        if (_cache.TryGetValue(key, out var cached) && cached.ExpiresAt > DateTime.UtcNow)
+        if (_cache.TryGetValue(key, out var cached) && cached.ExpiresAt > _clock.GetUtcNow().UtcDateTime)
         {
-            return cached.Value;
+            return DeliveryAsset(imageUrl,cached);
         }
 
         try
@@ -97,9 +99,13 @@ public sealed class DiscordAssetService
                 return null;
             }
 
+            var prepared=await PreparePublicArtwork(client,imageUrl,path,cancellationToken).ConfigureAwait(false);
             var resolved = "mp:" + path;
-            _cache[key] = new CacheEntry(resolved, DateTime.UtcNow.Add(CacheLifetime));
-            return resolved;
+            var entry=new CacheEntry(resolved,_clock.GetUtcNow().UtcDateTime.Add(prepared?.Ready==false?TimeSpan.FromMinutes(2):CacheLifetime),prepared);
+            _cache[key] = entry;
+            string outgoing=DeliveryAsset(imageUrl,entry);
+            if(outgoing!=resolved)_logger.LogInformation("Discord RPC artwork delivery: using the original public image URL after proxy preparation failed (HTTP {Status}).",prepared?.HttpStatus);
+            return outgoing;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -108,88 +114,101 @@ public sealed class DiscordAssetService
         }
     }
 
-    /// <summary>
-    /// Uploads image bytes to uguu.se so Discord has a public URL to fetch. Same host the
-    /// Navidrome plugin uses; files there live about three hours.
-    /// </summary>
-    public async Task<string?> UploadAsync(byte[] data, CancellationToken cancellationToken, string uploadUrl = "https://uguu.se/upload")
-    {
-        if (DateTime.UtcNow < _uploadBlockedUntil)
-        {
-            return null;
-        }
-
-        try
-        {
-            var client = _httpClientFactory.CreateClient(NamedClient.Default);
-
-            // Announce what the bytes actually are. Declaring the wrong type is what the previous
-            // host rejected, and the composed cover is a PNG while raw artwork usually is not.
-            var isPng = data.Length > 8
-                && data[0] == 0x89 && data[1] == 0x50 && data[2] == 0x4E && data[3] == 0x47;
-
-            using var content = new MultipartFormDataContent();
-            var file = new ByteArrayContent(data);
-            file.Headers.ContentType = new MediaTypeHeaderValue(isPng ? "image/png" : "image/jpeg");
-            content.Add(file, "files[]", isPng ? "cover.png" : "cover.jpg");
-
-            using var response = await client
-                .PostAsync(new Uri(uploadUrl), content, cancellationToken)
-                .ConfigureAwait(false);
-
-            var body = (await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false)).Trim();
-
-            if (!response.IsSuccessStatusCode)
-            {
-                _uploadBlockedUntil = DateTime.UtcNow.Add(UploadCooldown);
-                _logger.LogWarning(
-                    "uguu.se refused the upload: HTTP {Status} {Body}. Pausing uploads for {Minutes} minutes.",
-                    (int)response.StatusCode,
-                    "(response body omitted)",
-                    UploadCooldown.TotalMinutes);
-                return null;
-            }
-
-            var result = JsonSerializer.Deserialize<UguuResponse>(body);
-            var url = result?.Files is { Length: > 0 } ? result.Files[0].Url : null;
-
-            if (result?.Success != true || string.IsNullOrWhiteSpace(url))
-            {
-                _uploadBlockedUntil = DateTime.UtcNow.Add(UploadCooldown);
-                _logger.LogWarning(
-                    "uguu.se did not return a URL: {Body}. Pausing uploads for {Minutes} minutes.",
-                    "(response body omitted)",
-                    UploadCooldown.TotalMinutes);
-                return null;
-            }
-
+    /// <summary>Upload to one selected keyless host; failures never silently switch providers.</summary>
+    public async Task<string?> UploadAsync(byte[] data,CancellationToken cancellationToken,RpcArtworkHost host=RpcArtworkHost.Uguu,int hours=24) {
+        if(_uploadBlockedUntil.TryGetValue(host,out var until)&&_clock.GetUtcNow().UtcDateTime<until)return null;
+        try {
+            using var request=ArtworkUploads.Request(host,hours,data);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);timeout.CancelAfter(TimeSpan.FromSeconds(20));
+            // Keep Jellyfin's configured DNS/IPv4/IPv6 connection handling, as before host selection existed.
+            using var client=_httpClientFactory.CreateClient(NamedClient.Default);
+            using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,timeout.Token).ConfigureAwait(false);
+            if(!response.IsSuccessStatusCode){_uploadBlockedUntil[host]=_clock.GetUtcNow().UtcDateTime.Add(UploadCooldown);_logger.LogWarning("Discord artwork host {Host} refused upload (HTTP {Status}); pausing this host for 15 minutes.",host,(int)response.StatusCode);return null;}
+            using var input=await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+            using var body=new MemoryStream();byte[] buffer=new byte[4096];int read;
+            while((read=await input.ReadAsync(buffer,timeout.Token).ConfigureAwait(false))>0){if(body.Length+read>65536)throw new IOException("Oversized artwork upload response.");body.Write(buffer,0,read);}
+            string? url=ArtworkUploads.Url(host,System.Text.Encoding.UTF8.GetString(body.ToArray()));
+            if(url is null){_uploadBlockedUntil[host]=_clock.GetUtcNow().UtcDateTime.Add(UploadCooldown);_logger.LogWarning("Discord artwork host {Host} returned no valid image URL; pausing this host for 15 minutes.",host);}
             return url;
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogWarning(ex, "Artwork upload failed");
-            return null;
+        }catch(OperationCanceledException) when(cancellationToken.IsCancellationRequested){throw;}
+        catch(Exception error){
+            var cooldown=error is HttpRequestException or HttpIOException or OperationCanceledException?TimeSpan.FromMinutes(1):UploadCooldown;
+            _uploadBlockedUntil[host]=_clock.GetUtcNow().UtcDateTime.Add(cooldown);
+            string kind=error is HttpRequestException http?http.HttpRequestError.ToString():error.GetType().Name;
+            string cause=error.InnerException switch {HttpIOException io=>io.HttpRequestError.ToString(),System.Net.Sockets.SocketException socket=>socket.SocketErrorCode.ToString(),{} inner=>inner.GetType().Name,_=>"none"};
+            _logger.LogWarning("Discord artwork upload to {Host} failed ({Kind}, cause {Cause}); pausing this host for {Minutes} minutes.",host,kind,cause,cooldown.TotalMinutes);return null;
         }
     }
 
     private static string SafeUrl(string value)=>Uri.TryCreate(value,UriKind.Absolute,out var url)?url.GetLeftPart(UriPartial.Authority):"(configured image)";
 
-    private sealed class UguuResponse
-    {
-        [JsonPropertyName("success")]
-        public bool Success { get; set; }
-
-        [JsonPropertyName("files")]
-        public UguuFile[]? Files { get; set; }
+    public static bool CanProbe(string url)=>url is {Length:>0 and <=2048}&&PublicUpload(url)&&!url.Contains('?');
+    public async Task<ArtworkAssetDiagnostic?> ProbeRegistration(string source,string applicationId,string token,CancellationToken cancellation) {
+        _cache.TryRemove(applicationId+"|"+source,out _);
+        await ResolveAsync(source,applicationId,token,cancellation).ConfigureAwait(false);
+        return _cache.TryGetValue(applicationId+"|"+source,out var value)?Diagnostic(source,value):null;
     }
-
-    private sealed class UguuFile
-    {
-        [JsonPropertyName("url")]
-        public string? Url { get; set; }
+    private static bool PublicUpload(string url)=>ArtworkUploads.IsPublicUpload(url);
+    private async Task<Preparation?> PreparePublicArtwork(HttpClient client,string sourceUrl,string path,CancellationToken cancellation) {
+        if(!PublicUpload(sourceUrl))return null;
+        string relative=path.StartsWith("mp:",StringComparison.Ordinal)?path[3..]:path;
+        var source=new Uri(sourceUrl);string origin=source.GetLeftPart(UriPartial.Path).Replace("https://","https/",StringComparison.Ordinal);
+        string suffix="/"+origin;if(!relative.EndsWith(suffix,StringComparison.Ordinal))return null;
+        string assetPrefix=relative[..^suffix.Length];
+        // Discord may place the escaped source query between the proxy hash and /https/.
+        if(source.Query.Length>0) {
+            string querySegment="/"+Uri.EscapeDataString(source.Query);
+            if(assetPrefix.EndsWith(querySegment,StringComparison.OrdinalIgnoreCase))assetPrefix=assetPrefix[..^querySegment.Length];
+        }
+        if(!System.Text.RegularExpressions.Regex.IsMatch(assetPrefix,@"^external/[A-Za-z0-9_-]+$"))return null;
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(cancellation);budget.CancelAfter(TimeSpan.FromSeconds(4));
+        long started=System.Diagnostics.Stopwatch.GetTimestamp();int? status=null;
+        try {
+            for(int attempt=0;attempt<3;attempt++) {
+                using var request=new HttpRequestMessage(HttpMethod.Get,"https://media.discordapp.net/"+relative);
+                request.Headers.UserAgent.ParseAdd("Lowfin-Companion/"+typeof(DiscordAssetService).Assembly.GetName().Version!.ToString(3));
+                using var response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,budget.Token).ConfigureAwait(false);status=(int)response.StatusCode;
+                if(response.IsSuccessStatusCode&&response.Content.Headers.ContentLength is not >8*1024*1024) {
+                    using var body=await response.Content.ReadAsStreamAsync(budget.Token).ConfigureAwait(false);
+                    byte[] buffer=new byte[16384],prefix=new byte[8];int count=0,total=0,read;
+                    while((read=await body.ReadAsync(buffer,budget.Token).ConfigureAwait(false))>0) {
+                        total+=read;if(total>8*1024*1024)break;
+                        int copy=Math.Min(read,prefix.Length-count);if(copy>0){Buffer.BlockCopy(buffer,0,prefix,count,copy);count+=copy;}
+                    }
+                    bool image=(count>=8&&prefix.AsSpan().SequenceEqual(new byte[]{137,80,78,71,13,10,26,10}))||(count>=3&&prefix[0]==255&&prefix[1]==216&&prefix[2]==255);
+                    if(total<=8*1024*1024&&image)return Prepared(true,status,started);
+                }
+                if(status==429)break;
+                if(attempt<2)await Task.Delay(150*(attempt+1),budget.Token).ConfigureAwait(false);
+            }
+        }catch(OperationCanceledException) when(cancellation.IsCancellationRequested){throw;}
+        catch(Exception error){_logger.LogDebug("Discord artwork preparation unavailable ({Kind}).",error.GetType().Name);}
+        return Prepared(false,status,started);
     }
-
-    private readonly record struct CacheEntry(string Value, DateTime ExpiresAt);
+    private Preparation Prepared(bool ready,int? status,long started) {
+        var result=new Preparation(ready,status,(long)System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        _logger.LogInformation("Discord RPC artwork preparation: ready {Ready}, proxy HTTP {Status}, elapsed {ElapsedMs} ms.",ready,status,result.ElapsedMs);return result;
+    }
+    public bool NeedsPreparationRetry(string? imageUrl,string applicationId)=>imageUrl is not null&&_cache.TryGetValue(applicationId+"|"+imageUrl,out var cached)&&cached.Prepared?.Ready==false;
+    // Gateway documentation accepts an external HTTPS URL when sending an activity;
+    // mp: paths are received asset identifiers. Let Discord resolve the original public
+    // link when a pre-registered proxy is unavailable. This is the same uploaded file,
+    // without our proxy-cache query marker, and never a private/signed fallback URL.
+    // Do not turn a refusal or rate limit into another delivery attempt.
+    private static string DeliveryAsset(string source,CacheEntry entry)=>
+        entry.Prepared is {Ready:false,HttpStatus:null or >=500 or >=200 and <300}&&PublicUpload(source)
+            ?new Uri(source).GetLeftPart(UriPartial.Path):entry.Value;
+    private static ArtworkAssetDiagnostic Diagnostic(string source,CacheEntry entry)=>new(
+        source,entry.Value,entry.ExpiresAt,entry.Prepared?.Ready,entry.Prepared?.HttpStatus,entry.Prepared?.ElapsedMs,
+        DeliveryAsset(source,entry)==entry.Value?"registered-proxy":"direct-url");
+    /// <summary>Public upload links only; signed/private fallback URLs and credentials are omitted.</summary>
+    public ArtworkAssetDiagnostic[] Diagnostics()=>_cache.ToArray().Select(pair=> {
+        int separator=pair.Key.IndexOf('|');string url=separator<0?"":pair.Key[(separator+1)..];
+        return PublicUpload(url)?Diagnostic(url,pair.Value):null;
+    }).OfType<ArtworkAssetDiagnostic>().OrderByDescending(x=>x.ExpiresAt).Take(32).ToArray();
+    public sealed record ArtworkAssetDiagnostic(string SourceUrl,string AssetPath,DateTime ExpiresAt,bool? Prepared,int? ProxyStatus,long? PreparationMs,string Delivery);
+    private sealed record Preparation(bool Ready,int? HttpStatus,long ElapsedMs);
+    private readonly record struct CacheEntry(string Value, DateTime ExpiresAt,Preparation? Prepared=null);
 
     private sealed class ExternalAssetRequest
     {
