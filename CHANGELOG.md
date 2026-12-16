@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.3
+
+- Add persistent playback-speed preferences per authenticated Jellyfin user, allowing compatible Lowfin clients to synchronize the setting across devices.
+- Expose playback-speed support through capability detection and an authenticated settings API. Keep other users' settings and ordinary Jellyfin playback unchanged.
+
 ## 0.8.2
 
 **Known provider issues at release:** Uguu and Catbox currently have problems with artwork uploads or delivery to Discord; placeholder or black images may still occur. **Litterbox is currently not working** and is disabled for new selections. This release does not claim to fully resolve Discord artwork display issues.

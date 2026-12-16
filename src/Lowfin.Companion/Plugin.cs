@@ -53,6 +53,7 @@ public sealed class Registrator : IPluginServiceRegistrator {
         services.AddHostedService<DashboardBranding>();
         services.AddSingleton(new HostCompatibility(host.ApplicationVersion));
         services.AddSingleton(provider=>new CompanionStore(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath,"lowfin-companion")));
+        services.AddSingleton(provider=>new PlaybackSpeedStore(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath,"lowfin-companion","user-settings")));
         services.AddSingleton(provider=>new CacheJournal(Path.Combine(provider.GetRequiredService<IApplicationPaths>().DataPath,"lowfin-companion")));
         services.AddSingleton<CacheFeed>();
         services.AddSingleton<IHostedService>(provider=>provider.GetRequiredService<CacheFeed>());

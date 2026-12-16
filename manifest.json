@@ -6,8 +6,16 @@
     "category": "General",
     "overview": "Completion, resume, incremental cache, cover tags and Discord presence",
     "description": "Per-user completion rules and independent resume positions for Lowfin. Requires Jellyfin 12.2 or newer.",
-    "imageUrl": "https://github.com/303inmyheart/Lowfin-Companion/releases/download/v0.8.2/lowfin-companion.png",
+    "imageUrl": "https://github.com/303inmyheart/Lowfin-Companion/releases/download/v0.8.3/lowfin-companion.png",
     "versions": [
+      {
+        "version": "0.8.3.0",
+        "changelog": "- Add persistent playback-speed preferences per authenticated Jellyfin user, allowing compatible Lowfin clients to synchronize the setting across devices.\n- Expose playback-speed support through capability detection and an authenticated settings API. Keep other users' settings and ordinary Jellyfin playback unchanged.",
+        "targetAbi": "12.2.0.0",
+        "sourceUrl": "https://github.com/303inmyheart/Lowfin-Companion/releases/download/v0.8.3/Lowfin-Companion-0.8.3.zip",
+        "checksum": "b45bc12bc05e418ccd4702be078b4510",
+        "timestamp": "2026-12-16T02:21:22.621947+00:00"
+      },
       {
         "version": "0.8.2.0",
         "changelog": "**Known provider issues at release:** Uguu and Catbox currently have problems with artwork uploads or delivery to Discord; placeholder or black images may still occur. **Litterbox is currently not working** and is disabled for new selections. This release does not claim to fully resolve Discord artwork display issues.\n\n- Add keyless Catbox, BasePic and free img402 cover-upload options alongside Uguu. Keep Litterbox integration and existing settings while temporarily disabling new Litterbox selections.\n- Reuse uploaded season/series covers across episodes and server restarts, with provider-specific cache entries and expiry times. Request seven-day BasePic retention and use only the free img402 endpoint.\n- Replace the custom upload-domain field with a fixed provider selector and clear retention hints. Preserve saved Discord mappings and unrelated configuration.\n- Bound upload sizes, response sizes and timeouts; keep Jellyfin’s configured networking and separate provider cooldowns. Retry temporary DNS and connection failures sooner without silently switching upload providers.\n- Add bounded Discord image-proxy checks, an original-public-link delivery alternative for unavailable proxies, and administrator-only artwork diagnostics. These recovery measures do not guarantee that Discord will render every image.",

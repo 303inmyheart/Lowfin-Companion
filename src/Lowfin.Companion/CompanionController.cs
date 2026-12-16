@@ -16,7 +16,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Lowfin.Companion;
 
 [ApiController,Authorize,Route("Lowfin/Companion/v1")]
-public sealed class CompanionController(CompanionService service,IUserManager users,ILibraryManager library,ISessionManager sessions,HostCompatibility compatibility,CacheFeed cache,IDtoService dto,ProviderGateway providers,BadgeIndex badgeIndex,AudioLoudnessIndex? loudness=null,Discord.DiscordArtwork? discordArtwork=null) : ControllerBase {
+public sealed class CompanionController(CompanionService service,IUserManager users,ILibraryManager library,ISessionManager sessions,HostCompatibility compatibility,CacheFeed cache,IDtoService dto,ProviderGateway providers,BadgeIndex badgeIndex,PlaybackSpeedStore playbackSpeed,AudioLoudnessIndex? loudness=null,Discord.DiscordArtwork? discordArtwork=null) : ControllerBase {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private User AuthenticatedUser() {
         // Claim names verified against Jellyfin 12.2's InternalClaimTypes. API keys with no user context cannot select arbitrary users.
@@ -44,8 +44,12 @@ public sealed class CompanionController(CompanionService service,IUserManager us
     [HttpGet("capabilities")]
     public IActionResult Capabilities() {
         User authenticated; try { authenticated=AuthenticatedUser(); } catch(UnauthorizedAccessException) { return Unauthorized(); }
-        return new JsonResult(new { available=compatibility.Supported,apiVersion=1,pluginVersion=typeof(Plugin).Assembly.GetName().Version?.ToString(3),imageBadges=MediaBadges.Settings(Plugin.Instance?.Configuration),jellyfinVersion=compatibility.Version.ToString(),features=compatibility.Supported?new[]{"smartCompletion","persistentResume","longVideoRule","scopedResume","resumeVisibility","explicitOptIn","incrementalCache","seriesPlayback"}.Concat(providers.Allowed(authenticated)?new[]{"serverProviders"}:Array.Empty<string>()).Concat(Plugin.Instance?.Configuration.AudioLoudnessEnabled==true&&loudness!=null?new[]{"audioLoudness"}:Array.Empty<string>()).ToArray():Array.Empty<string>() },Json);
+        return new JsonResult(new { available=compatibility.Supported,apiVersion=1,pluginVersion=typeof(Plugin).Assembly.GetName().Version?.ToString(3),imageBadges=MediaBadges.Settings(Plugin.Instance?.Configuration),jellyfinVersion=compatibility.Version.ToString(),features=compatibility.Supported?new[]{"smartCompletion","persistentResume","longVideoRule","scopedResume","resumeVisibility","explicitOptIn","incrementalCache","seriesPlayback","playbackSpeed"}.Concat(providers.Allowed(authenticated)?new[]{"serverProviders"}:Array.Empty<string>()).Concat(Plugin.Instance?.Configuration.AudioLoudnessEnabled==true&&loudness!=null?new[]{"audioLoudness"}:Array.Empty<string>()).ToArray():Array.Empty<string>() },Json);
     }
+    [HttpGet("settings/playback-speed")]
+    public Task<IActionResult> PlaybackSpeed()=>Run(user=>Task.FromResult<object>(playbackSpeed.Get(user.Id)));
+    [HttpPut("settings/playback-speed")]
+    public Task<IActionResult> UpdatePlaybackSpeed([FromBody]PlaybackSpeedUpdateRequest request)=>Run(user=>Task.FromResult<object>(playbackSpeed.Set(user.Id,request.SpeedPercent)));
     private Series SeriesItem(User user,Guid id) {
         var series=library.GetItemById(id) as Series;
         if(series is null||!series.IsVisibleStandalone(user)) throw new KeyNotFoundException();
